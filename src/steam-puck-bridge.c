@@ -43,6 +43,8 @@
  *     connect and kept while the dongle is present: a controller that
  *     sleeps and wakes comes back on the same pad, so a running game that
  *     ignores hotplug keeps it. While asleep the pad holds a neutral state.
+ *   - on SIGUSR1, removes the pad of every controller that is asleep, so it
+ *     holds no player number in the next game. It comes back on waking.
  *   - FF_RUMBLE force feedback is translated to Triton haptic-rumble output
  *     reports, re-sent every 40 ms (hardware safety timeout is ~50 ms)
  *   - if a real Steam client starts, the bridge backs off completely (Steam
@@ -190,8 +192,10 @@ static int nslots = 0;
 static bool opt_dump = false;
 static bool opt_steam_check = true;
 static volatile sig_atomic_t running = 1;
+static volatile sig_atomic_t drop_asleep = 0;
 
 static void on_signal(int sig) { (void)sig; running = 0; }
+static void on_drop(int sig) { (void)sig; drop_asleep = 1; }
 
 static uint64_t now_ms(void)
 {
@@ -691,6 +695,18 @@ static void close_all(void)
     nslots = 0;
 }
 
+/* Whoever sends SIGUSR1 knows that no game has these pads open. */
+static void remove_sleeping_pads(void)
+{
+    for (int i = 0; i < nslots; i++) {
+        if (slots[i].connected || slots[i].ui_fd < 0)
+            continue;
+        destroy_uinput(&slots[i]);
+        logts("virtual X-Box 360 pad removed for %s: its controller is asleep",
+              slots[i].hidraw_path);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 
 static void usage(FILE *out, const char *argv0)
@@ -709,6 +725,8 @@ static void usage(FILE *out, const char *argv0)
         "                     (default: back off and let Steam own the device)\n"
         "  -h, --help         this text\n"
         "  -V, --version      print version and exit\n"
+        "\n"
+        "SIGUSR1 removes the virtual pad of a controller that is asleep.\n"
         "\n"
         "Logs to stdout; normally run via the systemd user unit.\n"
         "Home page: <https://github.com/benashby/steam-puck-bridge>\n",
@@ -739,6 +757,7 @@ int main(int argc, char **argv)
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGHUP, on_signal);
+    signal(SIGUSR1, on_drop);
 
     logts("steam-puck-bridge starting%s", opt_dump ? " (dump mode)" : "");
 
@@ -746,6 +765,11 @@ int main(int argc, char **argv)
     bool paused_for_steam = false;
 
     while (running) {
+        if (drop_asleep) {
+            drop_asleep = 0;
+            remove_sleeping_pads();
+        }
+
         /* ---- device (re)discovery ---- */
         if (nslots == 0) {
             if (scan_devices() == 0) {
