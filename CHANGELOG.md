@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SIGUSR1` removes the virtual pad of a controller that is asleep. A game
+  that starts then doesn't count it as a player. The pad is made again when
+  the controller wakes, and one that is awake is left alone.
+
 ### Changed
 
 - The virtual pad now outlives a controller's sleep. It used to be destroyed
